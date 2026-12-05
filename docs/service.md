@@ -13,7 +13,7 @@ LocalAIHost supervises up to four child processes. The model weights remain unlo
 | Name | Command | Health port | Supervision condition |
 |---|---|---|---|
 | `wake-proxy` | `python SCRIPTS_DIR\llama-wake.py --listen-port <PROXY_PORT> --backend-port <LLAMA_PORT> --ctx <CONTEXT> --idle-minutes <IDLE_UNLOAD_MINUTES> --alias <MODEL_ALIAS> --launcher <SCRIPTS_DIR\Start-LocalAI.ps1>` | `PROXY_PORT` (default 8080) | Always supervised |
-| `gateway` | `cmd.exe /c openclaw gateway run` | `GATEWAY_PORT` (default 18789) | `SUPERVISE_GATEWAY=true` |
+| `gateway` | `node <npm dir>\node_modules\openclaw\openclaw.mjs gateway run` (falls back to `cmd.exe /c openclaw gateway run` when node or openclaw.mjs is not next to `openclaw.cmd` on PATH) | `GATEWAY_PORT` (default 18789) | `SUPERVISE_GATEWAY=true` |
 | `webui` | `venv\Scripts\python.exe -c "from open_webui import app; app()" serve --host 127.0.0.1 --port <WEBUI_BACKEND_PORT>` | `WEBUI_BACKEND_PORT` (default 8338) | `SUPERVISE_WEBUI=true` |
 | `authproxy` | `python WebUI\authproxy.py --listen-port <WEBUI_PORT> --backend-port <WEBUI_BACKEND_PORT> --env-file WebUI\.env` | `WEBUI_PORT` (default 8337) | `SUPERVISE_WEBUI=true` |
 
@@ -58,6 +58,20 @@ LocalAIHost polls the TCP health port of each running child every 15 seconds usi
 ## Port already served
 
 Before launching a child, LocalAIHost checks if its health port already accepts connections. If open, LocalAIHost sets the child state to `external`. It logs that another process serves the port and polls every 15 seconds until the port closes. It never spawns a duplicate instance.
+
+## Memory trim
+
+Every `TRIM_MINUTES` (default 2; `0` turns it off) the service empties the working set of every process in its job, except the names in `TRIM_SKIP` (comma-separated, default `llama-server`, so the model weights stay resident). The first pass runs 2 minutes after start; the log gets one `[trim] first pass` line.
+
+The gateway keeps about 1 GB resident after startup that it never touches again, and Open WebUI about 650 MB. Trimmed pages go to the standby list, and pages a process still uses fault back in cheaply. Measured on 2026-12-05 (private working set, as Task Manager shows it):
+
+| Setting | Whole tree |
+|---|---|
+| No trim | 1.6-2.3 GB |
+| `TRIM_MINUTES=5` | 167-281 MB |
+| `TRIM_MINUTES=2` | 157-263 MB, brief spikes near 490 MB |
+
+The spikes come from a full V8 garbage collection walking the gateway's live JS heap (about 290 MB) just before the next pass. That heap is the floor while the gateway runs: V8 size flags (`--lite-mode`, `--optimize-for-size`, `--max-semi-space-size=1`) did not shrink it.
 
 ## Job object
 

@@ -59,7 +59,8 @@ public sealed class Supervisor(LocalAIConfig cfg) : BackgroundService
         var py = Python(env);
         var guard = Path.Combine(cfg.Home, "ExecGuard");
         var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return new ChildSpec("gateway", Path.Combine(Environment.SystemDirectory, "cmd.exe"), ["/c", "openclaw gateway run"],
+        var (exe, args) = OpenClaw(env);
+        return new ChildSpec("gateway", exe, args,
             profile, cfg.HostAddr, cfg.GetInt("GATEWAY_PORT", 18789), Log("gateway-stdout.log"), Log("gateway-stderr.log"))
         {
             // The Discord approval card patch lives in an npm package (an update wipes it); must run before the gateway starts.
@@ -109,6 +110,22 @@ public sealed class Supervisor(LocalAIConfig cfg) : BackgroundService
             [Path.Combine(root, "authproxy.py"), "--listen-port", pub.ToString(), "--backend-port", back.ToString(), "--env-file", Path.Combine(root, ".env")],
             root, "127.0.0.1", pub, Path.Combine(logs, "authproxy.log"), Path.Combine(logs, "authproxy-err.log"))
         { Affinity = pcores };
+    }
+
+    /// <summary>
+    /// openclaw.cmd is npm's shim for node + node_modules\openclaw\openclaw.mjs: run node directly, without a
+    /// cmd.exe (and its console host) in between. Falls back to the shim when the layout is different.
+    /// </summary>
+    static (string exe, List<string> args) OpenClaw(IReadOnlyDictionary<string, string> env)
+    {
+        var dirs = env.GetValueOrDefault("PATH", "").Split(';', StringSplitOptions.RemoveEmptyEntries).Select(d => d.Trim()).ToList();
+        var shimDir = dirs.FirstOrDefault(d => File.Exists(Path.Combine(d, "openclaw.cmd")));
+        var mjs = shimDir == null ? null : Path.Combine(shimDir, "node_modules", "openclaw", "openclaw.mjs");
+        var node = shimDir != null && File.Exists(Path.Combine(shimDir, "node.exe")) ? Path.Combine(shimDir, "node.exe")
+            : dirs.Select(d => Path.Combine(d, "node.exe")).FirstOrDefault(File.Exists);
+        if (mjs != null && File.Exists(mjs) && node != null) return (node, [mjs, "gateway", "run"]);
+        FileLog.Write("[gateway] node + openclaw.mjs not found next to openclaw.cmd; starting through cmd.exe");
+        return (Path.Combine(Environment.SystemDirectory, "cmd.exe"), ["/c", "openclaw gateway run"]);
     }
 
     string Python(IReadOnlyDictionary<string, string> env)

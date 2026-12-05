@@ -20,5 +20,6 @@ builder.Services.AddWindowsService(o => o.ServiceName = "LocalAIHost");
 builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(25));
 builder.Services.AddSingleton(cfg);
 builder.Services.AddHostedService<Supervisor>();
+builder.Services.AddHostedService<MemoryTrimmer>();
 builder.Build().Run();
 FileLog.Write("=== Local AI Host stopped");

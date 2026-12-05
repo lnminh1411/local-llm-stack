@@ -5,7 +5,7 @@
 | Child | Command | Health port | Logs |
 |---|---|---|---|
 | `wake-proxy` | `python SCRIPTS_DIR\llama-wake.py --listen-port --backend-port --ctx --idle-minutes --alias --launcher` (it starts llama-server itself via `Start-LocalAI.ps1 -BackendOnly`) | `PROXY_PORT` | `LOG_DIR\wake-proxy*.log` |
-| `gateway` | `cmd /c openclaw gateway run`; `ExecGuard\patch_discord_card.py` before, `guard_check.py --wait 45` after it is up | `GATEWAY_PORT` | `LOG_DIR\gateway-*.log` |
+| `gateway` | `node <npm dir>\node_modules\openclaw\openclaw.mjs gateway run` (no cmd.exe; falls back to `cmd /c openclaw gateway run`); `ExecGuard\patch_discord_card.py` before, `guard_check.py --wait 45` after it is up | `GATEWAY_PORT` | `LOG_DIR\gateway-*.log` |
 | `webui` | `WebUI\venv\Scripts\python.exe -c "from open_webui import app; app()" serve`; `patch_frontend.py` before; P-cores | `WEBUI_BACKEND_PORT` (WebUI\.env) | `WebUI\logs\webui-*.log` |
 | `authproxy` | Python 3.12 `WebUI\authproxy.py` (that exe has the firewall rule); P-cores | `WEBUI_PORT` | `WebUI\logs\authproxy*.log` |
 
@@ -17,6 +17,7 @@ Host log: `LOG_DIR\localai-host.log`; background actions: `LOG_DIR\localai-host-
 - The host puts itself in a kill-on-close job object: every child and grandchild (including llama-server) dies with it, so VRAM is freed on stop or crash.
 - Environment for children = process env + machine and user registry variables, PATH = machine;user (npm and Python live in the user PATH).
 - Config: `config.env` via `--config` (installer passes it), else `LOCALAI_CONFIG`, else walking up from the exe. New keys: `SUPERVISE_GATEWAY`, `SUPERVISE_WEBUI` (default true), `PCORE_MASK` (default 0xC03C3), `WEBUI_DIR` (default `LOCALAI_HOME\WebUI`).
+- Memory trim (`MemoryTrimmer.cs`): every `TRIM_MINUTES` (default 2, 0 = off) EmptyWorkingSet on every job process except `TRIM_SKIP` (default llama-server). Tree 1.6-2.3 GB untrimmed, ~160-260 MB trimmed (2026-12-05). Floor = gateway live JS heap ~290 MB, hit during full GCs; V8 size flags did not shrink it. Getting reliably under 200 MB needs the gateway (Discord) off.
 - `Start-LocalAI.ps1` is service-aware: when the service exists it starts it instead of spawning copies, and `-Restart` goes through the pipe. `-BackendOnly` is unchanged.
 
 ## Control pipe `\\.\pipe\LocalAIHost`

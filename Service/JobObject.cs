@@ -21,6 +21,29 @@ static class JobObject
             FileLog.Write($"job object setup failed ({Marshal.GetLastWin32Error()}); children will outlive a host crash");
     }
 
+    /// <summary>Ids of every live process in the job: the host, its children and their descendants.</summary>
+    public static int[] ProcessIds()
+    {
+        if (handle == IntPtr.Zero) return [];
+        // JOBOBJECT_BASIC_PROCESS_ID_LIST: uint assigned, uint listed, then ULONG_PTR ids.
+        int cap = 256;
+        var buf = Marshal.AllocHGlobal(8 + cap * IntPtr.Size);
+        try
+        {
+            if (!QueryInformationJobObject(handle, JobObjectBasicProcessIdList, buf, 8 + cap * IntPtr.Size, IntPtr.Zero)) return [];
+            int n = Marshal.ReadInt32(buf, 4);
+            var ids = new int[n];
+            for (int i = 0; i < n; i++) ids[i] = (int)Marshal.ReadIntPtr(buf, 8 + i * IntPtr.Size);
+            return ids;
+        }
+        finally { Marshal.FreeHGlobal(buf); }
+    }
+
+    const int JobObjectBasicProcessIdList = 3;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool QueryInformationJobObject(IntPtr job, int infoClass, IntPtr info, int length, IntPtr returnLength);
+
     [StructLayout(LayoutKind.Sequential)]
     struct JOBOBJECT_BASIC_LIMIT_INFORMATION
     {
