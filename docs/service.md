@@ -71,7 +71,25 @@ The gateway keeps about 1 GB resident after startup that it never touches again,
 | `TRIM_MINUTES=5` | 167-281 MB |
 | `TRIM_MINUTES=2` | 157-263 MB, brief spikes near 490 MB |
 
-The spikes come from a full V8 garbage collection walking the gateway's live JS heap (about 290 MB) just before the next pass. That heap is the floor while the gateway runs: V8 size flags (`--lite-mode`, `--optimize-for-size`, `--max-semi-space-size=1`) did not shrink it.
+The spikes come from a full V8 garbage collection walking the gateway's live JS heap (about 290 MB) just before the next pass. That heap is the floor while the gateway runs: V8 size flags (`--lite-mode`, `--optimize-for-size`, `--max-semi-space-size=1`) did not shrink it. With the gateway stopped by the on-demand mode below, the trimmed tree measured 28-30 MB on 2026-12-06.
+
+## On-demand gateway
+
+With `GATEWAY_ON_DEMAND=true` the gateway child does not start with the service. [DiscordWatcher.cs](../Service/DiscordWatcher.cs) keeps the bot online with its own Discord gateway session instead, and the gateway runs only while there is Discord work.
+
+The watcher:
+- Reads the bot token from `~/.openclaw/openclaw.json` (or `OPENCLAW_CONFIG_PATH`; a `${VAR}` value is resolved from the environment) at start and never logs it. It identifies with the intents `GUILDS`, `GUILD_MESSAGES`, `DIRECT_MESSAGES` and `MESSAGE_CONTENT`, heartbeats, and resumes the session after a drop (backoff 2 s doubling to 60 s).
+- While the gateway is not live, appends every `MESSAGE_CREATE` from a human (not the bot itself, not other bots) to `LOG_DIR\discord-watch\queue.jsonl`, one raw Discord payload per line, in arrival order. The file is capped at 4 MB, after which the last 300 lines are kept.
+- Starts the gateway when a queued message is for the bot: a DM, a mention of the bot, or a reply to one of its messages. Messages in other channels are queued but start nothing; OpenClaw's own rules (allowlist, `requireMention`) decide what happens to them on replay.
+- Answers a slash command or button press that arrives while the gateway is down with an ephemeral "Waking up, try again in about 30 seconds." and starts the gateway. Interactions cannot be replayed.
+- Every 30 s checks idle: when the gateway is running, the watcher is connected, no message for the bot arrived for `GATEWAY_IDLE_MINUTES` (default 30; the clock restarts for every new gateway process), and the status hub shows no agent run, model load, prompt processing, generation, tool call or pending approval, it deletes `live.json` and stops the gateway.
+- Falls back to running the gateway full time when Discord refuses the watcher's session (close codes 4004, 4010-4014), when no token is configured, or when the watcher has been disconnected for more than 1 minute.
+
+The [DiscordCatchup](openclaw-plugins.md#discordcatchup) plugin, loaded only in the gateway the service starts (`LOCALAI_DISCORD_STATE` points it at `LOG_DIR\discord-watch`), replays the queue once OpenClaw's own Discord session is ready and writes `live.json`, which tells the watcher to stop queueing.
+
+Timing measured 2026-12-05: the gateway reaches a ready Discord session 1 min 45 s to 2 min after start, so the first reply after a sleep comes 2-3 minutes after the message. Three DMs sent while it was stopped were all handled, in order, once each. Messages that arrive while a turn runs are folded into the next turn by OpenClaw's own queue, live or replayed, so three quick messages can get two replies.
+
+`stop gateway` on the control pipe holds the gateway down until `start gateway`, but a new message for the bot starts it again.
 
 ## Job object
 
@@ -90,6 +108,8 @@ LocalAIHost writes log output to the following locations:
 | `LOG_DIR\gateway-stdout.log` | Standard output of OpenClaw gateway |
 | `LOG_DIR\gateway-stderr.log` | Standard error of OpenClaw gateway |
 | `LOG_DIR\gateway-prestart.log` | Standard output and error of ExecGuard patch and check scripts |
+| `LOG_DIR\discord-watch\catchup.log` | DiscordCatchup plugin: waiting, `live`, replay counts (on-demand gateway only) |
+| `LOG_DIR\discord-watch\queue.jsonl`, `live.json`, `seen-ids.txt` | On-demand gateway state: queued messages, the live gateway pid, message ids already handled |
 | `WebUI\logs\webui-out.log` | Standard output of Open WebUI |
 | `WebUI\logs\webui-err.log` | Standard error of Open WebUI |
 | `WebUI\logs\patch-frontend.log` | Standard output and error of Open WebUI frontend patch script |

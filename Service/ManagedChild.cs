@@ -13,6 +13,7 @@ public sealed record ChildSpec(string Name, string Exe, IReadOnlyList<string> Ar
     public Func<CancellationToken, Task>? BeforeStart { get; init; }     // e.g. re-apply a patch; failures are logged, not fatal
     public Func<CancellationToken, Task>? AfterReady { get; init; }      // runs once per start, after the port opens
     public TimeSpan ReadyTimeout { get; init; } = TimeSpan.FromMinutes(2);
+    public bool OnDemand { get; init; }                                  // start stopped; something calls Start() when needed
 }
 
 /// <summary>
@@ -26,7 +27,7 @@ public sealed class ManagedChild(ChildSpec spec, IReadOnlyDictionary<string, str
     const int DeadPortChecks = 4;   // 4 x 15 s with the port closed after it was up = hung, restart
 
     readonly SemaphoreSlim wake = new(0);
-    volatile bool stopped, restartNow;
+    volatile bool stopped = spec.OnDemand, restartNow;
     volatile Process? current;
     volatile string state = "starting";
     int restarts;
@@ -34,6 +35,9 @@ public sealed class ManagedChild(ChildSpec spec, IReadOnlyDictionary<string, str
 
     public string Name => spec.Name;
     public int Port => spec.Port;
+    public string State => state;
+    public bool IsStopped => stopped;
+    public int? Pid { get { try { return current?.Id; } catch { return null; } } }
 
     public object Snapshot()
     {

@@ -31,10 +31,16 @@ public sealed class Supervisor(LocalAIConfig cfg) : BackgroundService
         FileLog.Write($"supervising: {string.Join(", ", specs.Select(s => $"{s.Name} :{s.Port}"))}");
         var children = specs.Select(s => new ManagedChild(s, env)).ToList();
         var control = new ControlServer(cfg, children, env, Python(env));
-        await Task.WhenAll(children.Select(c => c.RunAsync(ct)).Append(control.RunAsync(ct)));
+        var tasks = children.Select(c => c.RunAsync(ct)).Append(control.RunAsync(ct)).ToList();
+        if (children.FirstOrDefault(c => c.Name == "gateway") is { } gw && OnDemandGateway)
+            tasks.Add(new DiscordWatcher(cfg, gw, DiscordStateDir).RunAsync(ct));
+        await Task.WhenAll(tasks);
     }
 
     string Log(string file) => Path.Combine(cfg.LogDir, file);
+    bool OnDemandGateway => cfg.GetBool("GATEWAY_ON_DEMAND", false);
+    // Shared with the DiscordCatchup OpenClaw plugin (LOCALAI_DISCORD_STATE): queue.jsonl, live.json, seen-ids.txt.
+    string DiscordStateDir => Path.Combine(cfg.LogDir, "discord-watch");
 
     ChildSpec WakeProxy(IReadOnlyDictionary<string, string> env)
     {
@@ -63,6 +69,9 @@ public sealed class Supervisor(LocalAIConfig cfg) : BackgroundService
         return new ChildSpec("gateway", exe, args,
             profile, cfg.HostAddr, cfg.GetInt("GATEWAY_PORT", 18789), Log("gateway-stdout.log"), Log("gateway-stderr.log"))
         {
+            // GATEWAY_ON_DEMAND: DiscordWatcher keeps the bot online and starts the gateway when a message needs it.
+            OnDemand = OnDemandGateway,
+            Env = OnDemandGateway ? new Dictionary<string, string> { ["LOCALAI_DISCORD_STATE"] = DiscordStateDir } : new Dictionary<string, string>(),
             // The Discord approval card patch lives in an npm package (an update wipes it); must run before the gateway starts.
             BeforeStart = ct => File.Exists(Path.Combine(guard, "patch_discord_card.py"))
                 ? ManagedChild.RunToolAsync(py, [Path.Combine(guard, "patch_discord_card.py")], guard, Log("gateway-prestart.log"), env, TimeSpan.FromMinutes(1), ct)

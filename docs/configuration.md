@@ -80,6 +80,10 @@ The table below lists every setting defined in [config.env.example](../config.en
 | `SUPERVISE_WEBUI` | `true` | Enables service supervision of Open WebUI and auth proxy | `Service/Supervisor.cs` |
 | `WEBUI_DIR` | `LOCALAI_HOME\WebUI` | Directory containing Open WebUI installation and virtual environment | `Service/Supervisor.cs` |
 | `PCORE_MASK` | `0xC03C3` | CPU affinity mask for P-cores applied to Open WebUI and auth proxy | `Service/Supervisor.cs` |
+| `TRIM_MINUTES` | `2` | Minutes between working-set trims of the service's child processes (0 disables) | `Service/MemoryTrimmer.cs` |
+| `TRIM_SKIP` | `llama-server` | Comma-separated process names the trim leaves alone | `Service/MemoryTrimmer.cs` |
+| `GATEWAY_ON_DEMAND` | `false` | Runs the OpenClaw gateway only when a Discord message is for the bot; the service keeps the bot online meanwhile (see [service.md](service.md#on-demand-gateway)) | `Service/Supervisor.cs` |
+| `GATEWAY_IDLE_MINUTES` | `30` | With `GATEWAY_ON_DEMAND`, minutes without bot traffic before the gateway is stopped | `Service/DiscordWatcher.cs` |
 
 Booleans read as false for `false`, `0`, `no` or `off`. The .NET reader also strips surrounding quotes and accepts masks with or without `0x`.
 
@@ -94,4 +98,4 @@ The template header also lists `ExecGuard/*.py` as readers, but `guard_check.py`
 
 ## Unread keys
 
-All 30 keys in `config.env.example` are read by at least one component in the repository. No unused keys exist in the configuration template.
+All 34 keys in `config.env.example` are read by at least one component in the repository. No unused keys exist in the configuration template.

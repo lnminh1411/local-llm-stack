@@ -1,0 +1,7 @@
+{
+  "id": "discord-catchup",
+  "name": "Discord Catch-up",
+  "description": "Replays Discord messages that arrived while the gateway was stopped (queued by the Local AI Host watcher).",
+  "activation": { "onStartup": true },
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+}

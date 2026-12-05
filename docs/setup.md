@@ -49,7 +49,7 @@ Re-run this script after any Windows account password change. See [service.md](s
 ## Register OpenClaw plugins
 
 1. Edit `%USERPROFILE%\.openclaw\openclaw.json`.
-2. Add the directory paths for `ExecGuard`, `ContentGuard`, and `StatusReporter` to `plugins.load.paths`.
+2. Add the directory paths for `ExecGuard`, `ContentGuard`, and `StatusReporter` to `plugins.load.paths`. With `GATEWAY_ON_DEMAND=true` also add `DiscordCatchup` and set `plugins.entries.discord-catchup.enabled: true`. Write Windows paths with forward slashes or escaped backslashes: `openclaw config patch` reads JSON5, where a single backslash is dropped.
 3. Set `hooks.allowConversationAccess: true` for `content-guard` and `status-reporter` in `plugins.entries`, and `hooks.timeoutMs: 200000` for `exec-guard`.
 4. Set `tools.exec.mode` to `full`: ExecGuard is the gate. If the gateway did not load it, `guard_check.py` switches the mode back to `ask`.
 5. Restart the gateway by sending `restart gateway` to `\\.\pipe\LocalAIHost`, or run:

@@ -18,6 +18,7 @@ Host log: `LOG_DIR\localai-host.log`; background actions: `LOG_DIR\localai-host-
 - Environment for children = process env + machine and user registry variables, PATH = machine;user (npm and Python live in the user PATH).
 - Config: `config.env` via `--config` (installer passes it), else `LOCALAI_CONFIG`, else walking up from the exe. New keys: `SUPERVISE_GATEWAY`, `SUPERVISE_WEBUI` (default true), `PCORE_MASK` (default 0xC03C3), `WEBUI_DIR` (default `LOCALAI_HOME\WebUI`).
 - Memory trim (`MemoryTrimmer.cs`): every `TRIM_MINUTES` (default 2, 0 = off) EmptyWorkingSet on every job process except `TRIM_SKIP` (default llama-server). Tree 1.6-2.3 GB untrimmed, ~160-260 MB trimmed (2026-12-05). Floor = gateway live JS heap ~290 MB, hit during full GCs; V8 size flags did not shrink it. Getting reliably under 200 MB needs the gateway (Discord) off.
+- On-demand gateway (`GATEWAY_ON_DEMAND`, `GATEWAY_IDLE_MINUTES` default 30; `DiscordWatcher.cs` + `DiscordCatchup` plugin): the service keeps the bot online, queues messages to `LOG_DIR\discord-watch\queue.jsonl`, starts the gateway for a DM/mention/reply, the plugin replays the queue on OpenClaw's own socket, and the gateway stops after the idle time when the hub is quiet. Idle tree 28-30 MB (2026-12-06). First reply after a sleep: 2-3 min. Details: docs/service.md, On-demand gateway.
 - `Start-LocalAI.ps1` is service-aware: when the service exists it starts it instead of spawning copies, and `-Restart` goes through the pipe. `-BackendOnly` is unchanged.
 
 ## Control pipe `\\.\pipe\LocalAIHost`

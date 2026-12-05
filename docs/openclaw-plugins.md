@@ -11,7 +11,8 @@ OpenClaw loads plugins from directory paths listed in `plugins.load.paths` insid
       "paths": [
         "E:/Local LLM/ExecGuard",
         "E:/Local LLM/ContentGuard",
-        "E:/Local LLM/StatusReporter"
+        "E:/Local LLM/StatusReporter",
+        "E:/Local LLM/DiscordCatchup"
       ]
     }
   }
@@ -22,6 +23,7 @@ Plugin ids declared in each `openclaw.plugin.json`:
 - `exec-guard`: [ExecGuard](../ExecGuard/openclaw.plugin.json)
 - `content-guard`: [ContentGuard](../ContentGuard/openclaw.plugin.json)
 - `status-reporter`: [StatusReporter](../StatusReporter/openclaw.plugin.json)
+- `discord-catchup`: [DiscordCatchup](../DiscordCatchup/openclaw.plugin.json), only needed with `GATEWAY_ON_DEMAND=true`; enable it with `plugins.entries.discord-catchup.enabled: true`. OpenClaw logs a "can't verify where this plugin came from" warning for it on every start, as for any plugin loaded from a path; it still loads.
 
 Plugins that read conversation content require explicit access permission in OpenClaw. Set `plugins.entries.<id>.hooks.allowConversationAccess` to `true` in `~/.openclaw/openclaw.json`:
 
@@ -274,6 +276,19 @@ StatusReporter registers four hooks:
 - `after_tool_call`: sends `{ kind: "tool", state: event.error ? "error" : "end", name: "<toolName>" }`.
 
 `StatusReporter` declares no configuration keys; `configSchema.properties` in [openclaw.plugin.json](../StatusReporter/openclaw.plugin.json) is `{}`.
+
+## DiscordCatchup
+
+[DiscordCatchup](../DiscordCatchup/index.js) replays Discord messages that arrived while the on-demand gateway was stopped (see [service.md](service.md#on-demand-gateway)). It does nothing unless `LOCALAI_DISCORD_STATE` is set and the process is a `gateway` run, so manual `openclaw` commands are unaffected. It registers no hooks and has no configuration keys.
+
+How it works:
+1. OpenClaw loads plugins through its own module loader, so the Discord plugin's gateway registry and its `ws` class are separate module instances that cannot be imported. DiscordCatchup wraps `EventEmitter.prototype.emit` instead: a `message` event on an emitter whose `url` contains `discord.gg` is OpenClaw's Discord gateway socket.
+2. It records the id of every `MESSAGE_CREATE` OpenClaw receives live in `seen-ids.txt` (last 500 kept across restarts).
+3. 15 s after `READY` or `RESUMED` on that socket it writes `live.json` (`pid`, `since`). The wait covers the gap between `READY` and the Discord plugin's runtime being set; a replay inside it fails with "Discord runtime not initialized" and waits for OpenClaw's ingress retry.
+4. It renames `queue.jsonl` to `queue.<ms>.draining` (a leftover `.draining` file from a crash is finished first) and emits each payload on the socket as a dispatch frame (`op 0`, `t MESSAGE_CREATE`), 250 ms apart. That is the path Discord's own events take, so allowlists, mention rules, sessions and replies behave as if the message had arrived live. Ids already seen are skipped and marked seen before dispatch, so nothing is handled twice. If the socket has closed, the line goes back to the queue for the next session.
+5. It keeps draining every 2 s for 2 minutes to catch messages the watcher appended just before it saw `live.json`.
+
+It logs to `LOG_DIR\discord-watch\catchup.log` and to the gateway's standard output with the `[discord-catchup]` prefix. The socket hook depends on OpenClaw's Discord plugin using `ws` with a discord.gg URL and plain JSON frames; an OpenClaw update that changes either stops the replay (the log then stays at "waiting: socket false" and gives up after 10 minutes, leaving the queue for the next start).
 
 ## Shared modules
 

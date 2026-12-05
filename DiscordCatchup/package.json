@@ -1,0 +1,11 @@
+{
+  "name": "openclaw-discord-catchup",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Replays Discord messages queued by the Local AI Host watcher while the gateway was stopped.",
+  "openclaw": {
+    "extensions": ["./index.js"],
+    "compat": { "pluginApi": ">=2026.3.24-beta.2", "minGatewayVersion": "2026.3.24-beta.2" }
+  }
+}
