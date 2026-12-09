@@ -22,6 +22,13 @@ All parameters read defaults from `config.env` unless specified on the command l
 | `-ImageMaxTokens` | int | `IMAGE_MAX_TOKENS` | Maximum image token limit (default 768) |
 | `-Sampling` | string | `SAMPLING` | Sampling profile: `occamy` or `swift` (default `occamy`) |
 | `-FitTarget` | int | `FIT_TARGET` | Target free VRAM margin in MiB (default 100) |
+| `-MoePlacement` | string | `MOE_PLACEMENT` | `fit` (default) or `cpu`: see `--fit` / `--cpu-moe` below |
+| `-KvType` | string | `KV_TYPE` | KV cache type; blank = `q8_0` (`q4_0` for Swift above 64k) |
+| `-Ubatch` | int | `UBATCH` | `-b`/`-ub` size (default 4096) |
+| `-ModelShards` | string | `MODEL_SHARDS` | Extra GGUF shards for `--shard`, comma-separated, found in the model folders |
+| `-LoadMode` | string | `LOAD_MODE` | `none` (default) or `mmap` |
+| `-OverrideTensors` | string | `OVERRIDE_TENSORS` | `-ot` value, or empty |
+| `-ExtraArgs` | string | `LLAMA_EXTRA_ARGS` | Appended to the llama-server arguments as-is |
 | `-Context` | int | `CONTEXT` | Model context window in tokens (default 131072) |
 | `-IdleUnloadMinutes` | double | `IDLE_UNLOAD_MINUTES` | Idle minutes before auto-unload (default 20) |
 | `-KeepAwake` | bool | `KEEP_AWAKE` | Blocks Windows idle sleep while model is loaded (default true) |
@@ -68,14 +75,17 @@ When invoked with `-BackendOnly`, `Start-LocalAI.ps1` bypasses all service, prox
 | `-c` | Value of `$Context` | Sets context window length |
 | `-t` | `12` | Sets compute threads to 12 |
 | `-tb` | `12` | Sets batch compute threads to 12 |
-| `-b` | `4096` | Sets logical batch size |
-| `-ub` | `4096` | Sets physical micro-batch size |
+| `-b` | Value of `$Ubatch` (default 4096) | Sets logical batch size |
+| `-ub` | Value of `$Ubatch` (default 4096) | Sets physical micro-batch size |
 | `--flash-attn` | `on` | Enables flash attention kernel |
 | `-ctk` | `q8_0` or `q4_0` | Sets key cache quantization (`q4_0` if alias starts with `swift` and context > 65536, else `q8_0`) |
 | `-ctv` | `q8_0` or `q4_0` | Sets value cache quantization (`q4_0` if alias starts with `swift` and context > 65536, else `q8_0`) |
-| `--fit` | `on` | Enables automatic VRAM layer allocation |
-| `--fit-target` | Value of `$FitTarget` (default 100) | Sets target unallocated VRAM margin in MiB |
-| `--load-mode` | `none` | Disables memory mapping to load weights into RAM |
+| `--fit` | `on` with `MOE_PLACEMENT=fit`, `off` with `cpu` | Enables automatic VRAM layer allocation |
+| `--fit-target` | Value of `$FitTarget` (default 100) | Sets target unallocated VRAM margin in MiB (`MOE_PLACEMENT=fit` only) |
+| `--cpu-moe`, `-ngl 999` | Present with `MOE_PLACEMENT=cpu` | Keeps every MoE expert weight in RAM and puts everything else on the GPU |
+| `--shard` | One per `MODEL_SHARDS` entry | Loads extra GGUF shards (Qwen4's n-gram table) |
+| `-ot` | Value of `$OverrideTensors` (when set) | Overrides tensor placement |
+| `--load-mode` | Value of `$LoadMode` (default `none`) | `none` copies every weight into RAM; `mmap` pages them in from disk |
 | `--jinja` | Present | Enables Jinja chat template rendering |
 | `--reasoning` | `off` | Disables internal thinking output |
 | `--cache-ram` | `6144` | Allocates 6144 MiB for RAM caching |
@@ -90,6 +100,7 @@ When invoked with `-BackendOnly`, `Start-LocalAI.ps1` bypasses all service, prox
 | `--mmproj` | Path to projector file | Specifies vision projector file (applied when `$MmprojFile` is set) |
 | `--no-mmproj-offload` | Present | Keeps projector on CPU (applied when `$MmprojGpu` is false) |
 | `--image-max-tokens` | Value of `$ImageMaxTokens` | Caps image token output (applied when `$ImageMaxTokens` > 0) |
+| (extra) | `LLAMA_EXTRA_ARGS`, split on spaces | Appended last |
 
 ### E-core pinning and environment
 
@@ -182,7 +193,7 @@ Upgrade steps:
 1. Download matching release archives for the target build:
    - `llama-b<BUILD>-bin-win-cuda-12.4-x64.zip`
    - `cudart-llama-bin-win-cuda-12.4-x64.zip`
-2. Extract all contents of both archives flat into `LLAMA_DIR` (`%LOCALAPPDATA%\Programs\llama.cpp` by default), overwriting existing executables and DLLs.
+2. Extract all contents of both archives flat into `LLAMA_DIR` (`%LOCALAPPDATA%\Programs\llama.cpp` by default), overwriting existing executables and DLLs. To try a build without touching the current one, extract it into a new folder (b12977 lives in `%LOCALAPPDATA%\Programs\llama.cpp-b12977`) and point `LLAMA_DIR` at it.
 3. Send `model reload` on the [control pipe](service.md#control-pipe), or run `.\Launcher\Start-LocalAI.ps1 -Restart`.
 
 ## Measured performance
@@ -199,3 +210,17 @@ Performance benchmarked on llama.cpp release b12005 with Occamy-1.0 35B-A3B FIT-
 | 256K context | ~14 tok/s generation, ~350 tok/s prefill |
 
 With the projector on the GPU, generation dropped to 25.3 / 18.5 tok/s (short / 18.7k context).
+
+### Qwen4-35B-A3B (2026-12-09)
+
+SC117's abliterated GSQ-RCO IQ3_XXS build (`Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf`, 15.5 GB, 3.25 bits per weight) on llama.cpp b12977 (Qwen4 needs b12971 or newer). Qwen4 carries a separate 20B-parameter n-gram table, loaded as a second shard with `--shard`: SC117's IQ4_NL copy (`ngram\Qwen4-35B-A3B-ngram-IQ4_NL-SC117.gguf`, 11.5 GB) fits in RAM next to the model; ISTA-DASLab's Q8_0 copy (21.8 GB) only works with `LOAD_MODE=mmap`. Settings: `MOE_PLACEMENT=cpu`, `OVERRIDE_TENSORS=per_layer_token_embd=CPU`, `LOAD_MODE=none`, `KV_TYPE=q8_0`, `UBATCH=2048`, 128K context. Measured with `Scripts\bench_llm.py` (Occamy on the same day: 691 tok/s prefill at 18.1k, 23.7 / 22.0 tok/s generation):
+
+| Setting | Prefill at 18.1k | Generation short / long | VRAM |
+|---|---|---|---|
+| `cpu`, `mmap`, Q8_0 table, ub 4096 | 106 tok/s | 17.6 / 18.1 tok/s | 5.8 GB |
+| `fit`, `mmap`, Q8_0 table, ub 4096 | 213 tok/s | 13.2 / 10.8 tok/s | 5.7 GB |
+| `cpu`, `none`, IQ4_NL table, ub 4096 | 119 tok/s | 18.9 / 17.0 tok/s | 5.8 GB |
+| `cpu`, `none`, IQ4_NL table, ub 2048 | 673 tok/s | 19.0 / 19.1 tok/s | 5.8 GB |
+| `cpu`, `none`, IQ4_NL table, ub 1024 | 557 tok/s | 20.7 / 18.9 tok/s | 5.2 GB |
+
+At ub 4096 the GPU sat at 100% with the CPU idle, and prefill speed grew with prompt length (57 tok/s at 2k): a fixed cost per batch, consistent with the compute buffers overflowing the 6 GB card into shared memory. `--no-op-offload` gave 212 tok/s at 6k. The process holds about 21 GB of private memory.

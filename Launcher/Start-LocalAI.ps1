@@ -39,6 +39,17 @@ param(
     [int]$ImageMaxTokens,   # per image; 0 = model default (a 1080p screenshot is ~2000 tokens = ~49 s before the first answer token)
     [ValidateSet('occamy','swift')][string]$Sampling,
     [int]$FitTarget,   # MiB of VRAM --fit leaves free
+    # fit = --fit packs as many expert tensors into VRAM as fit (Occamy default). cpu = --cpu-moe: every MoE expert
+    # weight stays in system RAM, all layers (attention, shared weights) and the whole KV cache go to the GPU.
+    [ValidateSet('fit','cpu')][string]$MoePlacement,
+    [string]$ModelShards,     # extra GGUF shards passed with --shard, comma-separated, relative to MODEL_DIRS (Qwen4's n-gram table)
+    [ValidateSet('none','mmap')][string]$LoadMode,   # none = copy every weight into RAM; mmap = page in from disk (needed for a shard too big for RAM)
+    [string]$OverrideTensors, # -ot value, e.g. per_layer_token_embd=CPU; '' = none
+    # -b/-ub. 4096 for Occamy; Qwen4 at 4096 overflows the 6 GB card into shared memory (prefill 119 tok/s at 18k),
+    # 2048 = 673 tok/s, 1024 = 557 tok/s (2026-12-09).
+    [int]$Ubatch,
+    [string]$ExtraArgs,       # appended to llama-server's arguments as-is (LLAMA_EXTRA_ARGS), for experiments
+    [string]$KvType,   # KV cache type for -ctk/-ctv (f16, q8_0, q4_0); '' = q8_0 (q4_0 for Swift above 64k)
     # 128k default. 256k (-Context 262144) halves generation speed on this 6 GB card (see Scripts.md), so use it
     # only on demand: .\Start-LocalAI.ps1 -Restart -Context 262144  (the Local Agent Bridge does this itself)
     [int]$Context,
@@ -66,6 +77,13 @@ if (-not $PSBoundParameters.ContainsKey('MmprojGpu'))         { $MmprojGpu = Con
 if (-not $PSBoundParameters.ContainsKey('ImageMaxTokens'))    { $ImageMaxTokens = [int](Get-Cfg $Cfg 'IMAGE_MAX_TOKENS' 768) }
 if (-not $PSBoundParameters.ContainsKey('Sampling'))          { $Sampling = Get-Cfg $Cfg 'SAMPLING' 'occamy' }
 if (-not $PSBoundParameters.ContainsKey('FitTarget'))         { $FitTarget = [int](Get-Cfg $Cfg 'FIT_TARGET' 100) }
+if (-not $PSBoundParameters.ContainsKey('MoePlacement'))      { $MoePlacement = Get-Cfg $Cfg 'MOE_PLACEMENT' 'fit' }
+if (-not $PSBoundParameters.ContainsKey('ModelShards'))       { $ModelShards = Get-Cfg $Cfg 'MODEL_SHARDS' '' }
+if (-not $PSBoundParameters.ContainsKey('LoadMode'))          { $LoadMode = Get-Cfg $Cfg 'LOAD_MODE' 'none' }
+if (-not $PSBoundParameters.ContainsKey('OverrideTensors'))   { $OverrideTensors = Get-Cfg $Cfg 'OVERRIDE_TENSORS' '' }
+if (-not $PSBoundParameters.ContainsKey('Ubatch'))            { $Ubatch = [int](Get-Cfg $Cfg 'UBATCH' 4096) }
+if (-not $PSBoundParameters.ContainsKey('ExtraArgs'))         { $ExtraArgs = Get-Cfg $Cfg 'LLAMA_EXTRA_ARGS' '' }
+if (-not $PSBoundParameters.ContainsKey('KvType'))            { $KvType = Get-Cfg $Cfg 'KV_TYPE' '' }
 if (-not $PSBoundParameters.ContainsKey('Context'))           { $Context = [int](Get-Cfg $Cfg 'CONTEXT' 131072) }
 if (-not $PSBoundParameters.ContainsKey('IdleUnloadMinutes')) { $IdleUnloadMinutes = [double](Get-Cfg $Cfg 'IDLE_UNLOAD_MINUTES' 20) }
 if (-not $PSBoundParameters.ContainsKey('KeepAwake'))         { $KeepAwake = ConvertTo-Flag (Get-Cfg $Cfg 'KEEP_AWAKE') $true }
@@ -140,16 +158,24 @@ function Start-Backend {
     # CUDA error on wake (tested 04/10/2026); the wake proxy does the unloading instead.
     # Dense 27B: the KV cache competes with weights for the 6 GB card. Measured gen speed (Swift IQ3_S): 131072 ctx q8_0 KV = 2.1 tok/s,
     # 65536 q8_0 = 4.6, 131072 q4_0 = 4.55. So long contexts use a q4_0 KV cache.
-    $KvType = if ($ModelAlias -like 'swift*' -and $Context -gt 65536) { 'q4_0' } else { 'q8_0' }
+    if (-not $KvType) { $KvType = if ($ModelAlias -like 'swift*' -and $Context -gt 65536) { 'q4_0' } else { 'q8_0' } }
     $args2 = @(
         '--model', "`"$gguf`"", '--alias', $ModelAlias,
         '--host', $HostAddr, '--port', $LlamaPort, '--no-webui', '-np', '1',
-        '-c', $Context, '-t', 12, '-tb', 12, '-b', 4096, '-ub', 4096,
+        '-c', $Context, '-t', 12, '-tb', 12, '-b', $Ubatch, '-ub', $Ubatch,
         '--flash-attn', 'on', '-ctk', $KvType, '-ctv', $KvType,
-        '--fit', 'on', '--fit-target', $FitTarget, '--load-mode', 'none',   # = the old --no-mmap
+        '--load-mode', $LoadMode,   # none = the old --no-mmap
         '--jinja', '--reasoning', 'off',
         '--cache-ram', 6144
     )
+    foreach ($sh in ($ModelShards -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+        $shp = Find-ModelFile $sh
+        if (-not $shp) { throw "Model shard not found in $($ModelDirs -join '; '): $sh" }
+        $args2 += @('--shard', "`"$shp`"")
+    }
+    if ($OverrideTensors) { $args2 += @('-ot', $OverrideTensors) }
+    if ($MoePlacement -eq 'cpu') { $args2 += @('--cpu-moe', '-ngl', 999, '--fit', 'off') }
+    else { $args2 += @('--fit', 'on', '--fit-target', $FitTarget) }
     # Sampling: Occamy = Qwen3.6 non-thinking recommendation; Swift = its model card (thinking stays off via --reasoning off).
     if ($Sampling -eq 'swift') { $args2 += @('--temp', 1.0, '--top-p', 0.95, '--top-k', 20, '--min-p', 0) }
     else { $args2 += @('--temp', 0.7, '--top-p', 0.8, '--top-k', 20, '--min-p', 0, '--presence-penalty', 1.5) }
@@ -160,6 +186,7 @@ function Start-Backend {
     }
     if ($MtpDraft -gt 0) { $args2 += @('--spec-type', 'draft-mtp', '--spec-draft-n-max', $MtpDraft) }
     if ($mmproj) { $args2 += @('--mmproj', "`"$mmproj`""); if (-not $MmprojGpu) { $args2 += '--no-mmproj-offload' }; if ($ImageMaxTokens -gt 0) { $args2 += @('--image-max-tokens', $ImageMaxTokens) } }
+    if ($ExtraArgs) { $args2 += ($ExtraArgs -split '\s+' | Where-Object { $_ }) }
     $srv = Start-Process -FilePath $exe -ArgumentList $args2 -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput (Join-Path $LogDir 'llama-stdout.log') `
         -RedirectStandardError  (Join-Path $LogDir 'llama-stderr.log')

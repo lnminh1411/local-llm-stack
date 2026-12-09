@@ -82,6 +82,13 @@ The table below lists every setting defined in [config.env.example](../config.en
 | `PCORE_MASK` | `0xC03C3` | CPU affinity mask for P-cores applied to Open WebUI and auth proxy | `Service/Supervisor.cs` |
 | `TRIM_MINUTES` | `2` | Minutes between working-set trims of the service's child processes (0 disables) | `Service/MemoryTrimmer.cs` |
 | `TRIM_SKIP` | `llama-server` | Comma-separated process names the trim leaves alone | `Service/MemoryTrimmer.cs` |
+| `MOE_PLACEMENT` | `fit` | `fit` = `--fit on --fit-target FIT_TARGET` (as many MoE experts in VRAM as fit); `cpu` = `--cpu-moe -ngl 999 --fit off` (every expert in RAM; attention, shared weights and the KV cache on the GPU) | `Launcher/Start-LocalAI.ps1` |
+| `KV_TYPE` | `q8_0` (`q4_0` for a `swift*` alias above 64k context) | KV cache type for `-ctk`/`-ctv` | `Launcher/Start-LocalAI.ps1` |
+| `UBATCH` | `4096` | `-b`/`-ub` batch size. Qwen4 needs `2048` on the 6 GB card | `Launcher/Start-LocalAI.ps1` |
+| `MODEL_SHARDS` | Empty | Extra GGUF shards passed with `--shard`, comma-separated, found in `MODEL_DIRS` (subfolders allowed). Qwen4's n-gram table | `Launcher/Start-LocalAI.ps1` |
+| `LOAD_MODE` | `none` | `--load-mode`: `none` copies every weight into RAM, `mmap` pages them in from disk | `Launcher/Start-LocalAI.ps1` |
+| `OVERRIDE_TENSORS` | Empty | `-ot` value. `--fit` refuses to run when it is set, so use it with `MOE_PLACEMENT=cpu` | `Launcher/Start-LocalAI.ps1` |
+| `LLAMA_EXTRA_ARGS` | Empty | Appended to llama-server's arguments as-is, for experiments | `Launcher/Start-LocalAI.ps1` |
 | `GATEWAY_ON_DEMAND` | `false` | Runs the OpenClaw gateway only when a Discord message is for the bot; the service keeps the bot online meanwhile (see [service.md](service.md#on-demand-gateway)) | `Service/Supervisor.cs` |
 | `GATEWAY_IDLE_MINUTES` | `30` | With `GATEWAY_ON_DEMAND`, minutes without bot traffic before the gateway is stopped | `Service/DiscordWatcher.cs` |
 
@@ -98,4 +105,4 @@ The template header also lists `ExecGuard/*.py` as readers, but `guard_check.py`
 
 ## Unread keys
 
-All 34 keys in `config.env.example` are read by at least one component in the repository. No unused keys exist in the configuration template.
+All 41 keys in `config.env.example` are read by at least one component in the repository. No unused keys exist in the configuration template.
