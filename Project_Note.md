@@ -1,6 +1,6 @@
 # Local LLM: project note
 
-Everything around the local model (Occamy-1.0 35B-A3B on the RTX 3050 + E-cores) lives here. Combined 2026-10-05 from four folders. One git repo at this root.
+Everything around the local model (Qwen4-35B-A3B since 2026-12-10, before that Occamy-1.0 35B-A3B, on the RTX 3050 + E-cores) lives here. Combined 2026-10-05 from four folders. One git repo at this root.
 
 | Folder | What it is | Entry points |
 |---|---|---|
@@ -61,10 +61,10 @@ llama-server now comes from the official llama.cpp release b12005, Windows CUDA 
 - All `wscript.exe` + `.vbs` wrappers are gone (Local AI Startup, Proxy Watchdog, Local WebUI Startup, Pin GPU Preferences). Task action is `conhost.exe --headless powershell.exe -NoProfile -NonInteractive -File ...`: no console is ever created (verified MainWindowHandle=0), unlike `-WindowStyle Hidden` which flashes. Cost: conhost drops the script's exit code, so Task Scheduler "Last Run Result" is always 0; read `~/.openclaw/logs`. The old disabled task "Local AI VRAM Monitor" was deleted 2026-10-26; `launch-brave.vbs` untouched.
 - A shell started before `setx LOCALAI_CONFIG` lacks the variable; the PowerShell loader also reads the user-level value from the registry, so the launcher works anyway.
 
-## Qwen4-35B-A3B test (2026-12-09)
+## Qwen4-35B-A3B (2026-12-09, live since 2026-12-10)
 - Model: SC117's abliterated GSQ-RCO IQ3_XXS (`C:\ModelCache\Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf`, SHA256 checked) + its n-gram table as a second shard (`ngram\Qwen4-35B-A3B-ngram-IQ4_NL-SC117.gguf`, from SC117's UD repo) + ISTA-DASLab's `mmproj-Qwen4-35B-A3B-BF16.gguf`. Needs llama.cpp >= b12971: b12977 sits side by side in `%LOCALAPPDATA%\Programs\llama.cpp-b12977` (`LLAMA_DIR`); the old b12005 folder is unchanged for Occamy.
 - New launcher keys: `MOE_PLACEMENT`, `KV_TYPE`, `UBATCH`, `MODEL_SHARDS`, `LOAD_MODE`, `OVERRIDE_TENSORS`, `LLAMA_EXTRA_ARGS` (docs/configuration.md). Qwen4 settings: cpu, q8_0, 2048, the n-gram shard, none, `per_layer_token_embd=CPU`.
 - Result: 673 tok/s prefill at 18.1k, 19-21 tok/s generation, 5.8 GB VRAM, ~21 GB RAM (Occamy same day: 691 tok/s, 22-24 tok/s, ~16 GB). Full table in docs/launcher.md, Measured performance.
 - Traps: ub 4096 overflows the card (prefill 119 tok/s); `--fit` aborts when `-ot` is set; the Q8_0 n-gram table (21.8 GB) does not fit in RAM next to the model and mmap costs ~6x prefill.
-- `config.env` before the switch: `K:\scratch\config.env.occamy-20261209` (auto-deleted after 30 days). Back to Occamy = blank `LLAMA_DIR`, Occamy `MODEL_FILE`/`MMPROJ_FILE`, blank `MODEL_SHARDS`/`OVERRIDE_TENSORS`, `MOE_PLACEMENT=fit`, `UBATCH=4096`, then `model reload`.
+- Made production on 2026-12-10; the Occamy files were deleted from `C:\ModelCache` the same day, so going back means re-downloading them from SC117's HF repo. Unused downloads (AtomicChat IQ4_XS, ISTA-DASLab's Q8_0 n-gram table) were deleted too. `config.env.example` now carries the Qwen4 values.
 - The alias is still `occamy-1.0-fit-quality` (OpenClaw, the Bridge and the guards ask for that name).
