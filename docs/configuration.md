@@ -84,7 +84,7 @@ The table below lists every setting defined in [config.env.example](../config.en
 | `TRIM_SKIP` | `llama-server` | Comma-separated process names the trim leaves alone | `Service/MemoryTrimmer.cs` |
 | `MOE_PLACEMENT` | `fit` | `fit` = `--fit on --fit-target FIT_TARGET` (as many MoE experts in VRAM as fit); `cpu` = `--cpu-moe -ngl 999 --fit off` (every expert in RAM; attention, shared weights and the KV cache on the GPU) | `Launcher/Start-LocalAI.ps1` |
 | `KV_TYPE` | `q8_0` (`q4_0` for a `swift*` alias above 64k context) | KV cache type for `-ctk`/`-ctv` | `Launcher/Start-LocalAI.ps1` |
-| `UBATCH` | `4096` | `-b`/`-ub` batch size. Qwen4 needs `2048` on the 6 GB card | `Launcher/Start-LocalAI.ps1` |
+| `UBATCH` | `4096` | `-b`/`-ub` batch size. Qwen4 runs `1024` on the 6 GB card (2048 is faster only while the desktop leaves it enough VRAM) | `Launcher/Start-LocalAI.ps1` |
 | `MODEL_SHARDS` | Empty | Extra GGUF shards passed with `--shard`, comma-separated, found in `MODEL_DIRS` (subfolders allowed). Qwen4's n-gram table | `Launcher/Start-LocalAI.ps1` |
 | `LOAD_MODE` | `none` | `--load-mode`: `none` copies every weight into RAM, `mmap` pages them in from disk | `Launcher/Start-LocalAI.ps1` |
 | `OVERRIDE_TENSORS` | Empty | `-ot` value. `--fit` refuses to run when it is set, so use it with `MOE_PLACEMENT=cpu` | `Launcher/Start-LocalAI.ps1` |

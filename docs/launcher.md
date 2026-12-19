@@ -213,7 +213,7 @@ With the projector on the GPU, generation dropped to 25.3 / 18.5 tok/s (short / 
 
 ### Qwen4-35B-A3B (2026-12-09)
 
-SC117's abliterated GSQ-RCO IQ3_XXS build (`Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf`, 15.5 GB, 3.25 bits per weight) on llama.cpp b12977 (Qwen4 needs b12971 or newer). Qwen4 carries a separate 20B-parameter n-gram table, loaded as a second shard with `--shard`: SC117's IQ4_NL copy (`ngram\Qwen4-35B-A3B-ngram-IQ4_NL-SC117.gguf`, 11.5 GB) fits in RAM next to the model; ISTA-DASLab's Q8_0 copy (21.8 GB) only works with `LOAD_MODE=mmap`. Settings: `MOE_PLACEMENT=cpu`, `OVERRIDE_TENSORS=per_layer_token_embd=CPU`, `LOAD_MODE=none`, `KV_TYPE=q8_0`, `UBATCH=2048`, 128K context. Measured with `Scripts\bench_llm.py` (Occamy on the same day: 691 tok/s prefill at 18.1k, 23.7 / 22.0 tok/s generation):
+SC117's abliterated GSQ-RCO IQ3_XXS build (`Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf`, 15.5 GB, 3.25 bits per weight) on llama.cpp b12977 (Qwen4 needs b12971 or newer). Qwen4 carries a separate 20B-parameter n-gram table, loaded as a second shard with `--shard`: SC117's IQ4_NL copy (`ngram\Qwen4-35B-A3B-ngram-IQ4_NL-SC117.gguf`, 11.5 GB) fits in RAM next to the model; ISTA-DASLab's Q8_0 copy (21.8 GB) only works with `LOAD_MODE=mmap`. Settings: `MOE_PLACEMENT=cpu`, `OVERRIDE_TENSORS=per_layer_token_embd=CPU`, `LOAD_MODE=none`, `KV_TYPE=q8_0`, `UBATCH=1024` (was 2048 until 2026-12-19), 128K context. Measured with `Scripts\bench_llm.py` (Occamy on the same day: 691 tok/s prefill at 18.1k, 23.7 / 22.0 tok/s generation):
 
 | Setting | Prefill at 18.1k | Generation short / long | VRAM |
 |---|---|---|---|
@@ -224,3 +224,5 @@ SC117's abliterated GSQ-RCO IQ3_XXS build (`Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-ablite
 | `cpu`, `none`, IQ4_NL table, ub 1024 | 557 tok/s | 20.7 / 18.9 tok/s | 5.2 GB |
 
 At ub 4096 the GPU sat at 100% with the CPU idle, and prefill speed grew with prompt length (57 tok/s at 2k): a fixed cost per batch, consistent with the compute buffers overflowing the 6 GB card into shared memory. `--no-op-offload` gave 212 tok/s at 6k. The process holds about 21 GB of private memory.
+
+Switched to ub 1024 on 2026-12-19. The 3050 also drives two monitors: the desktop (dwm, Brave, Zalo) uses 0.8-1 GB of its VRAM, and that share grows over a session. At ub 2048 llama-server needs about 5.33 GB of dedicated VRAM. When the desktop grew enough to leave it only 5.19-5.26 GB, Windows moved part of its buffers to shared memory and prefill fell to 70-90 tok/s with no error. A fresh load with the desktop smaller gave 495 tok/s. At ub 1024 llama-server uses 4.7 GB dedicated, and the same day measured 609 tok/s at 18.1k, 25.4 tok/s generation. Check per-process VRAM (GPU adapter memory performance counters) before blaming anything else for slow prefill.
