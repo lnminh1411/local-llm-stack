@@ -11,7 +11,8 @@ namespace LocalAIHost;
 /// while it is down, so the gateway only runs when there is something to do.
 ///   - keeps the bot online (its own gateway session, presence online);
 ///   - while OpenClaw is not live, appends every MESSAGE_CREATE from a human to queue.jsonl, raw, in arrival order;
-///   - starts the gateway on a DM, an @mention of the bot, a reply to the bot or a button/slash interaction
+///   - starts the gateway on a DM, an @mention of the bot, a reply to the bot, any message in a guild or channel that
+///     openclaw.json sets to requireMention:false, or a button/slash interaction
 ///     (interactions get an ephemeral "waking up" reply: they cannot be replayed);
 ///   - stops the gateway after GATEWAY_IDLE_MINUTES (default 30) without such activity, while the status hub
 ///     reports no agent run and no inference.
@@ -66,12 +67,40 @@ public sealed class DiscordWatcher(LocalAIConfig cfg, ManagedChild gateway, stri
         if (gateway.IsStopped) gateway.Start();
     }
 
+    static string ConfigPath() => Environment.GetEnvironmentVariable("OPENCLAW_CONFIG_PATH") is { Length: > 0 } p ? p
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".openclaw", "openclaw.json");
+
+    // Guild and channel ids where OpenClaw answers without a mention (requireMention:false), re-read when the file changes.
+    HashSet<string> openIds = [];
+    DateTime openIdsStamp;
+
+    HashSet<string> OpenIds()
+    {
+        try
+        {
+            var path = ConfigPath();
+            var stamp = File.GetLastWriteTimeUtc(path);
+            if (stamp == openIdsStamp) return openIds;
+            var ids = new HashSet<string>();
+            if (JsonNode.Parse(File.ReadAllText(path))?["channels"]?["discord"]?["guilds"] is JsonObject guilds)
+                foreach (var (gid, g) in guilds)
+                {
+                    if (gid != "*" && g?["requireMention"]?.GetValue<bool>() == false) ids.Add(gid);
+                    if (g?["channels"] is JsonObject chans)
+                        foreach (var (cid, c) in chans)
+                            if (c?["requireMention"]?.GetValue<bool>() == false && c?["enabled"]?.GetValue<bool>() != false) ids.Add(cid);
+                }
+            (openIds, openIdsStamp) = (ids, stamp);
+        }
+        catch (Exception e) { FileLog.Write($"[discord] cannot read guild settings: {e.Message}"); }
+        return openIds;
+    }
+
     string ReadToken()
     {
         try
         {
-            var path = Environment.GetEnvironmentVariable("OPENCLAW_CONFIG_PATH") is { Length: > 0 } p ? p
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".openclaw", "openclaw.json");
+            var path = ConfigPath();
             var t = JsonNode.Parse(File.ReadAllText(path))?["channels"]?["discord"]?["token"]?.GetValue<string>() ?? "";
             // "${VAR}" form: resolve from the environment (never logged)
             if (t.StartsWith("${") && t.EndsWith('}')) t = Environment.GetEnvironmentVariable(t[2..^1]) ?? "";
@@ -216,7 +245,10 @@ public sealed class DiscordWatcher(LocalAIConfig cfg, ManagedChild gateway, stri
         bool trigger = !d.TryGetProperty("guild_id", out _)
             || (d.TryGetProperty("mentions", out var m) && m.EnumerateArray().Any(u => u.GetProperty("id").GetString() == botId))
             || (d.TryGetProperty("referenced_message", out var rm) && rm.ValueKind == JsonValueKind.Object
-                && rm.TryGetProperty("author", out var ra) && ra.GetProperty("id").GetString() == botId);
+                && rm.TryGetProperty("author", out var ra) && ra.GetProperty("id").GetString() == botId)
+            || OpenIds() is var open && open.Count > 0
+                && ((d.TryGetProperty("channel_id", out var ch) && open.Contains(ch.GetString() ?? ""))
+                    || (d.TryGetProperty("guild_id", out var gd) && open.Contains(gd.GetString() ?? "")));
         if (trigger) lastActivity = DateTime.UtcNow;
         if (IsLive()) return;
 
