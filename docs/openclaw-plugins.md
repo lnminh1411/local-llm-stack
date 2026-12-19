@@ -98,10 +98,23 @@ Possible verdicts:
 - `dangerous`: the command presents system risk. ExecGuard requests approval with severity `critical` and forbids `allow-always`.
 - `unavailable`: reviewer disabled (`reviewer.enabled: false`), timed out, or returned an error. ExecGuard requests approval with severity `warning` and permits `allow-always`.
 
+### Permission mode (`/permission`)
+
+The plugin registers command `/permission` (Discord slash command with one free-text `input` option; plain text `/permission auto` works too). No argument shows the current mode. Only the owner can change it: `senderIsOwner`, or a sender id listed in `channels.discord.execApprovals.approvers`. The mode is saved in `mode.json` and survives restarts. A missing or invalid file counts as `ask`.
+
+| Mode | Effect |
+|---|---|
+| `ask` (default) | Decision order above, unchanged. |
+| `auto` | Tier `write` and `unknown` commands go to the AI reviewer. Verdict `read_only` or `writes`: the command runs (`allow:auto-mode`). `dangerous` or `unavailable`: asks as usual. Tiers `danger` and `sensitive` still ask. |
+| `skip` | Every command runs without a prompt (`allow:skip-mode`), including `process` input actions, **except** `catastrophic`, which keeps both confirmations. |
+
+Mode changes are written to `audit.jsonl` (`tool: permission`, `decision: mode:<old>-><new>`).
+
 ### Persistence
 
 [store.js](../ExecGuard/store.js) manages persistent files in `dataDir` (default `~/.openclaw/exec-guard`):
 - `approved.json`: maps normalized command strings to approval timestamps `{ "at": "<ISO-8601>" }`. Saved atomically by writing to `approved.json.tmp` and renaming.
+- `mode.json`: `{ mode, by, at }`, the `/permission` mode.
 - `audit.jsonl`: append-only JSON Lines record of every evaluation. Stores `ts`, `tool`, `tier`, `decision`, `reasons`, and truncated `command` (up to 2000 characters). I/O errors are caught to avoid interrupting tool execution.
 
 ### Support scripts

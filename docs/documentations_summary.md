@@ -27,7 +27,7 @@ The cross-repo system design (ESP32 board and helper, PcHwCtl, this stack, and t
 
 ## Guards and OpenClaw plugins
 
-- [docs/openclaw-plugins.md](openclaw-plugins.md): How OpenClaw loads the four plugins and the `openclaw.json` entries they need. ExecGuard: its two stages, command tiers, decision order, AI review of unknown commands, saved approvals and audit log, the support scripts (`patch_discord_card.py`, `guard_check.py`, `manage.py`), its config keys and fail-safe behaviour. ContentGuard: its three Discord-only hooks, the moderation pipeline (hard minor rule, lexicon, model classifier, fail mode), categories, masking, config keys, term lists and audit file. StatusReporter's observer hooks, DiscordCatchup (replays messages queued while the on-demand gateway was stopped: socket hook, dedupe, timing), the `shared/` modules (`hub.js`, `config.js`) and the test commands.
+- [docs/openclaw-plugins.md](openclaw-plugins.md): How OpenClaw loads the four plugins and the `openclaw.json` entries they need. ExecGuard: its two stages, command tiers, decision order, AI review of unknown commands, saved approvals and audit log, the support scripts (`patch_discord_card.py`, `guard_check.py`, `manage.py`), its config keys, fail-safe behaviour and the `/permission ask | auto | skip` mode. ContentGuard: its three Discord-only hooks, the moderation pipeline (hard minor rule, lexicon, model classifier, fail mode), categories, masking, config keys, term lists and audit file. StatusReporter's observer hooks, DiscordCatchup (replays messages queued while the on-demand gateway was stopped: socket hook, dedupe, timing), the `shared/` modules (`hub.js`, `config.js`) and the test commands.
 
 ## Open WebUI
 

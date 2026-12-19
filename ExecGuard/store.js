@@ -51,3 +51,22 @@ export function audit(cfg, entry) {
     /* auditing must never break a tool call */
   }
 }
+
+// Permission mode set with /permission: "ask" (default), "auto" (AI review lets non-dangerous writes run), "skip" (no prompts except catastrophic).
+export const MODES = ["ask", "auto", "skip"];
+const modeFile = (cfg) => path.join(dataDir(cfg), "mode.json");
+
+export function getMode(cfg) {
+  try {
+    const m = JSON.parse(fs.readFileSync(modeFile(cfg), "utf8")).mode;
+    return MODES.includes(m) ? m : "ask";
+  } catch {
+    return "ask";
+  }
+}
+
+export function setMode(cfg, mode, by) {
+  const tmp = modeFile(cfg) + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify({ mode, by: by || null, at: new Date().toISOString() }, null, 2));
+  fs.renameSync(tmp, modeFile(cfg));
+}

@@ -17,6 +17,9 @@ Hard rules: deterministic checks always run first and the AI can only ever *allo
 hallucination cannot turn a write into a pass. Global vetoes (never auto-run): redirection, backticks, `$()`, `&` call operator, dot-sourcing, `::`,
 .NET types, New-Object, Invoke-*, interpreters with arguments, any write cmdlet or native writer anywhere in the line (even inside `{}`).
 
+## Permission mode (2026-12-19)
+`/permission ask | auto | skip` (owner only, saved in `~/.openclaw/exec-guard/mode.json`). `ask` = the tiers above. `auto` = the AI reviewer also judges `write` commands; verdict read_only/writes runs, dangerous/unavailable asks; danger/sensitive still ask. `skip` = no prompts except catastrophic (still 2/2). Verified 2026-12-19 by calling the policy directly: every mode gave the expected result (auto with the live model ran `mkdir`, asked for `git push --force`), non-owner refused, command registered with Discord. NOT verified by a real tap in Discord.
+
 ## Pieces
 - `index.js`: `registerTrustedToolPolicy("exec-guard-gate")` (stage 1; **fails closed** on any error) + `api.on("before_tool_call")` at priority 100 (stage 2, catastrophic only).
   Only the first `requireApproval` of one hook layer is kept, so two layers are what make the double confirmation work.

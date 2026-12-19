@@ -7,10 +7,15 @@
 //   readonly      -> runs
 //   unknown       -> local AI reviewer: only "read_only" runs, anything else asks the owner
 //
+// /permission ask | auto | skip (owner only, saved in mode.json):
+//   ask   -> as above (default)
+//   auto  -> write / unknown commands go to the AI reviewer; anything it does not call "dangerous" runs. danger / sensitive / AI-flagged / AI-down still ask
+//   skip  -> everything runs unprompted EXCEPT catastrophic, which keeps its double confirmation
+//
 // The trusted policy fails closed (an error blocks the call). exec itself must be mode "full" so this is the only prompt.
 import { classify, normalize } from "./classify.js";
 import { review } from "./reviewer.js";
-import { audit, isApproved, saveApproved } from "./store.js";
+import { audit, getMode, isApproved, MODES, saveApproved, setMode } from "./store.js";
 import { report } from "../shared/hub.js";
 
 const EXEC_TOOLS = new Set(["exec", "bash"]);
@@ -46,8 +51,9 @@ function approval(cfg, { title, reason, command, severity, always, onResolution,
 
 async function decide(event, cfg, stage) {
   const tool = String(event.toolName || "");
+  const mode = getMode(cfg);
   if (tool === "process") {
-    if (stage === 1 && PROCESS_INPUT_ACTIONS.has(String(event.params?.action || ""))) {
+    if (stage === 1 && mode !== "skip" && PROCESS_INPUT_ACTIONS.has(String(event.params?.action || ""))) {
       return approval(cfg, {
         title: "Type into a running shell",
         reason: `The agent wants to send input (${event.params.action}) to a running process`,
@@ -88,6 +94,12 @@ async function decide(event, cfg, stage) {
   }
   if (stage === 2) return; // the second confirmation exists only for catastrophic commands
 
+  if (mode === "skip") {
+    log("allow:skip-mode");
+    report({ kind: "guard", guard: "exec", state: "clear", tier: cls.tier, detail: "allowed: permission mode skip" });
+    return;
+  }
+
   if (cls.tier === "danger") {
     return approval(cfg, {
       title: "⚠️ Dangerous command",
@@ -121,8 +133,13 @@ async function decide(event, cfg, stage) {
 
   let ai = null;
   let why = cls.reasons.join("; ");
-  if (cls.tier === "unknown") {
+  if (cls.tier === "unknown" || mode === "auto") {
     ai = await review(command, cfg);
+    if (mode === "auto" && (ai.verdict === "read_only" || ai.verdict === "writes")) {
+      log("allow:auto-mode", { ai });
+      report({ kind: "guard", guard: "exec", state: "clear", tier: cls.tier, detail: `allowed: auto mode (AI ${ai.verdict})` });
+      return;
+    }
     if (ai.verdict === "read_only") {
       log("allow:ai", { ai });
       report({ kind: "guard", guard: "exec", state: "clear", tier: cls.tier, detail: "allowed: AI review read-only" });
@@ -159,5 +176,30 @@ export default {
     });
     // stage 2: second, independent confirmation for catastrophic commands only
     api.on("before_tool_call", async (event) => decide(event, cfgOf(), 2), { priority: 100 });
+
+    // /permission [ask|auto|skip]: show or change the mode. Only the exec approvers (the owner) may change it.
+    api.registerCommand({
+      name: "permission",
+      description: "Shell permission mode: ask (confirm writes), auto (AI lets safe writes run), skip (no prompts except catastrophic)",
+      acceptsArgs: true,
+      requireAuth: true,
+      handler: async (ctx) => {
+        const cfg = cfgOf();
+        const want = String(ctx.args || "").trim().toLowerCase();
+        const cur = getMode(cfg);
+        if (!want) return { text: `Permission mode: **${cur}**. Use \`/permission ask | auto | skip\`.` };
+        if (!MODES.includes(want)) return { text: `Unknown mode "${clip(want, 20)}". Use \`/permission ask | auto | skip\`.` };
+        const approvers = (ctx.config?.channels?.discord?.execApprovals?.approvers || []).map(String);
+        const sid = String(ctx.senderId || "").replace(/^(discord|user):/i, "");
+        const owner = ctx.senderIsOwner === true || (sid !== "" && approvers.includes(sid));
+        if (!owner) return { text: "Only the owner can change the permission mode." };
+        ctx.assertOwnerCurrent?.();
+        setMode(cfg, want, ctx.senderId);
+        audit(cfg, { tool: "permission", tier: "-", decision: `mode:${cur}->${want}`, reasons: [], command: "", by: ctx.senderId });
+        report({ kind: "guard", guard: "exec", state: "clear", tier: "-", detail: `permission mode ${want}` });
+        const note = { ask: "Writes ask you first.", auto: "The local AI lets non-dangerous writes run; risky ones still ask.", skip: "Commands run without asking. Catastrophic ones still need two confirmations." }[want];
+        return { text: `Permission mode: **${cur}** → **${want}**. ${note}` };
+      },
+    });
   },
 };
